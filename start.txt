@@ -1,0 +1,1 @@
+vagrant up dev-server gitlab-server vprofile-lb vprofile-app01 vprofile-db vprofile-mc vprofile-rmq

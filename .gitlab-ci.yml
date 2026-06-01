@@ -1,0 +1,62 @@
+stages:
+  - build_and_push
+  - deploy
+  - showlog
+
+variables:
+  DOCKER_IMAGE: ${REGISTRY_URL}/${REGISTRY_PROJECT}/${CI_PROJECT_NAME}:${CI_COMMIT_TAG}_${CI_COMMIT_SHORT_SHA}
+  DOCKER_CONTAINER: ${CI_PROJECT_NAME}
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG
+
+# Định nghĩa mẫu cấu hình SSH dùng chung để tránh lặp code
+.ssh_setup: &ssh_setup
+  before_script:
+    - mkdir -p ~/.ssh
+    - echo "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+    - chmod 600 ~/.ssh/id_ed25519
+    - eval $(ssh-agent -s)
+    - ssh-add ~/.ssh/id_ed25519
+    - ssh-keyscan -H 192.168.56.21 >> ~/.ssh/known_hosts
+    # - ssh-keyscan -H 192.168.56.22 >> ~/.ssh/known_hosts
+
+build_and_push:
+  stage: build_and_push
+  variables: 
+    GIT_STRATEGY: clone
+  tags:
+    - dev-server
+  before_script:
+    - docker login ${REGISTRY_URL} -u ${REGISTRY_USER} -p ${REGISTRY_PASSWORD}
+  script:
+    - docker build -t $DOCKER_IMAGE .
+    - docker push $DOCKER_IMAGE
+
+deploy:
+  stage: deploy
+  <<: *ssh_setup
+  variables:
+    GIT_STRATEGY: none
+  tags:
+    - dev-server
+  script:
+    - |
+      ssh -o StrictHostKeyChecking=no vprofile@192.168.56.21 "
+        echo \"$REGISTRY_PASSWORD\" | docker login ${REGISTRY_URL} -u ${REGISTRY_USER} --password-stdin && \
+        docker pull $DOCKER_IMAGE && \
+        docker rm -f $DOCKER_CONTAINER || true && \
+        docker run --name $DOCKER_CONTAINER -dp 8080:8080 $DOCKER_IMAGE
+      "
+
+showlog:
+  stage: showlog
+  <<: *ssh_setup
+  variables:
+    GIT_STRATEGY: none
+  tags:
+    - dev-server
+  script:
+    - sleep 20
+    - ssh -o StrictHostKeyChecking=no vprofile@192.168.56.21 "docker logs $DOCKER_CONTAINER"
